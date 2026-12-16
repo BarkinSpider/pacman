@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <script type="module">import { injectIntoGlobalHook } from "/@react-refresh";
+injectIntoGlobalHook(window);
+window.$RefreshReg$ = () => {};
+window.$RefreshSig$ = () => (type) => type;</script>
+
+  <script type="module" src="/@vite/client"></script>
+
+<meta charset="utf-8">
+<title>Joe's PacMan — AI Edition</title>
+<style>
+  html,body{margin:0;padding:0;background:#05050f;font-family:'Courier New',monospace;}
+  body{display:flex;flex-direction:column;align-items:center;padding:12px;min-height:100vh;
+       background:radial-gradient(ellipse at 50% 0%,#0a0a2a 0%,#05050f 60%);}
+  h1{margin:4px 0;font-size:30px;letter-spacing:8px;font-weight:bold;
+     background:linear-gradient(180deg,#fff8b0,#ffd700 40%,#ff8c00);
+     -webkit-background-clip:text;background-clip:text;color:transparent;
+     filter:drop-shadow(0 0 10px rgba(255,200,0,.6));}
+  #hud{width:560px;display:flex;justify-content:space-between;font-size:15px;margin:6px 0;
+       text-shadow:0 0 8px currentColor;}
+  #hud .score{color:#fff;}
+  #hud .level{color:#0ff;}
+  #hud .lives{color:#ffd700;}
+  #wrap{position:relative;border-radius:10px;padding:3px;
+        background:linear-gradient(135deg,#2121de,#00e5ff,#ff00c8,#2121de);
+        box-shadow:0 0 25px rgba(0,150,255,.35),0 0 60px rgba(255,0,200,.15);}
+  canvas{display:block;border-radius:8px;background:#000;}
+  #msg{margin-top:10px;color:#9fdcff;font-size:13px;height:18px;text-shadow:0 0 6px #08f;}
+
+  /* ---- speed slider ---- */
+  #speedctl{width:560px;display:flex;align-items:center;gap:12px;margin-top:8px;
+            color:#9fdcff;font-size:13px;text-shadow:0 0 6px #08f;user-select:none;}
+  #speedctl .lbl{letter-spacing:3px;}
+  #speedctl input[type=range]{-webkit-appearance:none;appearance:none;flex:1;height:6px;
+    border-radius:3px;outline:none;cursor:pointer;
+    background:linear-gradient(90deg,#2121de,#00e5ff,#ff00c8);
+    box-shadow:0 0 8px rgba(0,229,255,.4);}
+  #speedctl input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;
+    width:18px;height:18px;border-radius:50%;background:#ffd700;
+    border:2px solid #fff8b0;cursor:pointer;
+    box-shadow:0 0 10px #ffd700,0 0 22px rgba(255,215,0,.5);}
+  #speedctl input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;
+    background:#ffd700;border:2px solid #fff8b0;cursor:pointer;
+    box-shadow:0 0 10px #ffd700,0 0 22px rgba(255,215,0,.5);}
+  #speedctl input[type=range]::-moz-range-track{height:6px;border-radius:3px;
+    background:linear-gradient(90deg,#2121de,#00e5ff,#ff00c8);}
+  #speedval{width:52px;text-align:right;color:#ffd700;text-shadow:0 0 8px #ffd700;}
+  #ticks{width:560px;display:flex;justify-content:space-between;font-size:10px;
+         color:#4a6a9f;margin-top:2px;padding:0 64px 0 64px;}
+</style>
+</head>
+<body>
+<BR>
+<h1>Joe's PacMan</h1>
+<div id="hud">
+  <span class="score" id="score">SCORE 0</span>
+  <span class="level" id="level">LEVEL 1</span>
+  <span class="lives" id="lives">LIVES ●●●</span>
+</div>
+<div id="wrap"><canvas id="game" width="560" height="580"></canvas></div>
+<div id="msg">Press SPACE to start &nbsp;•&nbsp; Arrows/WASD move &nbsp;•&nbsp; M mute &nbsp;•&nbsp; Middle tunnel wraps!</div>
+
+<div id="speedctl">
+  <span class="lbl">SPEED</span>
+  <input type="range" id="speed" min="50" max="200" step="10" value="100"
+         aria-label="Game speed">
+  <span id="speedval">100%</span>
+</div>
+<div id="ticks"><span>50%</span><span>100%</span><span>200%</span></div>
+
+<script>
+(function(){
+"use strict";
+
+const TILE=20, COLS=28, ROWS=29;
+const TUNNEL_ROW=16; // open bridge row that wraps left <-> right
+const cv=document.getElementById('game'), ctx=cv.getContext('2d');
+const scoreEl=document.getElementById('score'),
+      levelEl=document.getElementById('level'),
+      livesEl=document.getElementById('lives'),
+      msgEl=document.getElementById('msg'),
+      speedEl=document.getElementById('speed'),
+      speedValEl=document.getElementById('speedval');
+
+const MAZE_SRC=[
+"############################",
+"#............##............#",
+"#.####.#####.##.#####.####.#",
+"#o####.#####.##.#####.####o#",
+"#.####.#####.##.#####.####.#",
+"#..........................#",
+"#.####.##.########.##.####.#",
+"#.####.##.########.##.####.#",
+"#......##....##....##......#",
+"######.#####.##.#####.######",
+"######.#####.##.#####.######",
+"######.##..........##.######",
+"######.##.###==###.##.######",
+"######.##.#      #.##.######",
+"######.##.#      #.##.######",
+"######.##.########.##.######",
+"............................",  // <-- open tunnel bridge, dots all the way across
+"######.##.########.##.######",
+"#............##............#",
+"#.####.#####.##.#####.####.#",
+"#.####.#####.##.#####.####.#",
+"#o..##.......##.......##..o#",
+"###.##.##.########.##.##.###",
+"###.##.##.########.##.##.###",
+"#......##.P..##....##......#",
+"#.##########.##.##########.#",
+"#.##########.##.##########.#",
+"#..........................#",
+"############################"
+];
+
+const DOOR_ROW=12, DOOR_X=14*TILE, EXIT_Y=11.5*TILE;
+
+let maze=[], dotsLeft=0, totalDots=0, dotsEaten=0, score=0, level=1, lives=3;
+let state='title', stateTimer=0;
+let fright=0, comboScore=200;
+let mode='scatter', modeTimer=7000;
+let popups=[], particles=[];
+let shakeT=0, shakeMag=0;
+let pacStart={c:10,r:24};
+let mazeLayer=null, vignette=null;
+let fruit={active:false,x:0,y:0,timer:0};
+
+// game speed multiplier (0.5 - 2.0). Scales simulated time only —
+// all mechanics (movement, collisions, AI, timers) stay identical.
+let speedFactor=1.0;
+
+const pac={x:0,y:0,dir:{x:0,y:0},want:{x:0,y:0},speed:2.05};
+
+const GHOST_DEFS=[
+  {name:'blinky',color:'#ff2a2a',glow:'#ff0000',scatter:{c:26,r:0},  home:{c:13,r:11},house:false,exit:0},
+  {name:'pinky', color:'#ff8ce8',glow:'#ff00c8',scatter:{c:1, r:0},  home:{c:13,r:13},house:true, exit:2500},
+  {name:'inky',  color:'#4dffff',glow:'#00e5ff',scatter:{c:26,r:28}, home:{c:12,r:14},house:true, exit:7000},
+  {name:'clyde', color:'#ffb84d',glow:'#ff8c00',scatter:{c:1, r:28}, home:{c:14,r:14},house:true, exit:12000}
+];
+let ghosts=[];
+
+/* ================= AUDIO (WebAudio, no files) ================= */
+let AC=null, muted=false, wakaFlip=false, lastWaka=0;
+function audio(){
+  if(!AC){ try{AC=new (window.AudioContext||window.webkitAudioContext)();}catch(e){} }
+  if(AC&&AC.state==='suspended')AC.resume();
+  return AC;
+}
+function tone(f0,f1,dur,type,vol){
+  const ac=audio(); if(!ac||muted)return;
+  const o=ac.createOscillator(), g=ac.createGain(), t=ac.currentTime;
+  o.type=type; o.frequency.setValueAtTime(f0,t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(f1,1),t+dur);
+  g.gain.setValueAtTime(vol,t);
+  g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  o.connect(g); g.connect(ac.destination);
+  o.start(t); o.stop(t+dur+0.02);
+}
+function sfxWaka(now){
+  if(now-lastWaka<110)return;
+  lastWaka=now; wakaFlip=!wakaFlip;
+  tone(wakaFlip?520:380,wakaFlip?380:520,0.07,'square',0.05);
+}
+function sfxPower(){ tone(150,600,0.4,'sawtooth',0.08); }
+function sfxEatGhost(){ tone(200,900,0.35,'square',0.09); }
+function sfxDeath(){ tone(700,60,1.0,'sawtooth',0.1); }
+function sfxFruit(){ tone(660,660,0.08,'square',0.07);
+  setTimeout(()=>tone(880,880,0.08,'square',0.07),90);
+  setTimeout(()=>tone(1320,1320,0.15,'square',0.07),180); }
+
+/* ================= SETUP ================= */
+
+function loadMaze(){
+  maze=MAZE_SRC.map(r=>r.split(''));
+  dotsLeft=0; dotsEaten=0;
+
+  // pass 1: locate Pac-Man's start tile and normalise it to a dot.
+  // This MUST happen before counting, otherwise the 'P' tile becomes a dot
+  // that was never counted and the level clears one dot too early.
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    if(maze[r][c]==='P'){ pacStart={c,r}; maze[r][c]='.'; }
+  }
+
+  // pass 2: count every dot that now actually exists in the maze
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const ch=maze[r][c];
+    if(ch==='.'||ch==='o')dotsLeft++;
+  }
+
+  totalDots=dotsLeft;
+  buildMazeLayer();
+  fruit.active=false;
+}
+
+function buildMazeLayer(){
+  mazeLayer=document.createElement('canvas');
+  mazeLayer.width=cv.width; mazeLayer.height=cv.height;
+  const m=mazeLayer.getContext('2d');
+  m.fillStyle='#000'; m.fillRect(0,0,mazeLayer.width,mazeLayer.height);
+  const wall=(c,r)=>c>=0&&c<COLS&&r>=0&&r<ROWS&&maze[r][c]==='#';
+
+  // glow pass
+  m.save();
+  m.shadowColor='#00a2ff'; m.shadowBlur=10;
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    if(maze[r][c]!=='#')continue;
+    m.fillStyle='rgba(20,30,160,0.9)';
+    roundRect(m,c*TILE+3,r*TILE+3,TILE-6,TILE-6,5);
+    m.fill();
+  }
+  m.shadowBlur=0;
+  // neon edge highlights
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    if(maze[r][c]!=='#')continue;
+    const px=c*TILE, py=r*TILE;
+    m.strokeStyle='rgba(0,220,255,0.55)'; m.lineWidth=1.5;
+    m.beginPath();
+    if(!wall(c,r-1)){m.moveTo(px+2,py+2.5);m.lineTo(px+TILE-2,py+2.5);}
+    if(!wall(c,r+1)){m.moveTo(px+2,py+TILE-2.5);m.lineTo(px+TILE-2,py+TILE-2.5);}
+    if(!wall(c-1,r)){m.moveTo(px+2.5,py+2);m.lineTo(px+2.5,py+TILE-2);}
+    if(!wall(c+1,r)){m.moveTo(px+TILE-2.5,py+2);m.lineTo(px+TILE-2.5,py+TILE-2);}
+    m.stroke();
+  }
+  // inner sheen
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    if(maze[r][c]!=='#')continue;
+    const g=m.createLinearGradient(0,r*TILE,0,r*TILE+TILE);
+    g.addColorStop(0,'rgba(80,120,255,0.35)');
+    g.addColorStop(0.5,'rgba(0,0,0,0)');
+    m.fillStyle=g;
+    roundRect(m,c*TILE+3,r*TILE+3,TILE-6,TILE-6,5);
+    m.fill();
+  }
+}
+
+function roundRect(c,x,y,w,h,r){
+  c.beginPath();
+  c.moveTo(x+r,y);
+  c.arcTo(x+w,y,x+w,y+h,r);
+  c.arcTo(x+w,y+h,x,y+h,r);
+  c.arcTo(x,y+h,x,y,r);
+  c.arcTo(x,y,x+w,y,r);
+  c.closePath();
+}
+
+function buildVignette(){
+  vignette=document.createElement('canvas');
+  vignette.width=cv.width; vignette.height=cv.height;
+  const v=vignette.getContext('2d');
+  const g=v.createRadialGradient(cv.width/2,cv.height/2,cv.height*0.35,
+                                 cv.width/2,cv.height/2,cv.height*0.75);
+  g.addColorStop(0,'rgba(0,0,0,0)');
+  g.addColorStop(1,'rgba(0,0,10,0.55)');
+  v.fillStyle=g; v.fillRect(0,0,cv.width,cv.height);
+}
+
+function resetActors(){
+  pac.x=(pacStart.c+.5)*TILE; pac.y=(pacStart.r+.5)*TILE;
+  pac.dir={x:0,y:0}; pac.want={x:0,y:0};
+  ghosts=GHOST_DEFS.map((d,i)=>({
+    name:d.name,color:d.color,glow:d.glow,scatter:d.scatter,home:d.home,
+    x:(d.home.c+.5)*TILE, y:(d.home.r+.5)*TILE,
+    homeY:(d.home.r+.5)*TILE,
+    dir:{x:0,y:-1},
+    state:d.house?'house':'active',
+    exit:d.exit,
+    bob:Math.random()*6, phase:i*1.7
+  }));
+  fright=0; comboScore=200; mode='scatter'; modeTimer=7000;
+  particles.length=0; popups.length=0;
+}
+
+function setMsg(t){msgEl.textContent=t;}
+
+function startGame(){
+  score=0; lives=3; level=1;
+  loadMaze(); resetActors();
+  state='ready'; stateTimer=1800;
+  setMsg("Joe's PacMan — Arrows/WASD to move • M mute • Tunnel wraps!");
+}
+function nextLevel(){
+  level++;
+  loadMaze(); resetActors();
+  state='ready'; stateTimer=1800;
+  setMsg('Level '+level+' — get ready!');
+}
+
+/* ================= PARTICLES / POPUPS / SHAKE ================= */
+
+function spawnBurst(x,y,color,n,speed,life){
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2, s=(0.3+Math.random())*speed;
+    particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,
+                    life:life*(0.5+Math.random()*0.5),maxLife:life,
+                    color,size:1+Math.random()*2.5});
+  }
+}
+function updateParticles(dt){
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.x+=p.vx*dt; p.y+=p.vy*dt;
+    p.vx*=0.96; p.vy*=0.96;
+    p.life-=dt*16.667;
+    if(p.life<=0)particles.splice(i,1);
+  }
+}
+function addShake(mag,t){ shakeMag=Math.max(shakeMag,mag); shakeT=Math.max(shakeT,t); }
+
+/* ================= GAME LOGIC ================= */
+
+function isWall(c,r,ghost){
+  if(r<0||r>=ROWS)return true;
+  if(c<0||c>=COLS){
+    // only the tunnel row is open past the edges (it wraps around)
+    return r!==TUNNEL_ROW;
+  }
+  const ch=maze[r][c];
+  if(ch==='#')return true;
+  if((ch==='-'||ch==='=')&&!ghost)return true; // ghost-house door: ghosts only
+  return false;
+}
+
+// wrap an actor horizontally through the tunnel
+function wrapX(a){
+  if(a.x < -TILE/2)             a.x += cv.width;
+  else if(a.x > cv.width + TILE/2) a.x -= cv.width;
+}
+
+// horizontal distance that respects the tunnel seam
+function seamDX(ax,bx){
+  const d=Math.abs(ax-bx);
+  return Math.min(d, cv.width-d);
+}
+
+function updateMode(dtms){
+  if(fright>0){
+    fright-=dtms;
+    if(fright<=0){
+      fright=0;
+      ghosts.forEach(g=>{if(g.state==='frightened')g.state='active';});
+    }
+    return;
+  }
+  modeTimer-=dtms;
+  if(modeTimer<=0){
+    mode=(mode==='scatter')?'chase':'scatter';
+    modeTimer=(mode==='scatter')?6000:18000;
+  }
+}
+
+function startFright(){
+  fright=Math.max(3000,8000-level*400);
+  comboScore=200;
+  sfxPower(); addShake(3,200);
+  ghosts.forEach(g=>{
+    if(g.state==='active'){
+      g.state='frightened';
+      g.dir={x:-g.dir.x,y:-g.dir.y};
+    }
+  });
+}
+
+function maybeSpawnFruit(){
+  if((dotsEaten===70||dotsEaten===170)&&!fruit.active){
+    fruit.active=true; fruit.timer=9500;
+    // Column 12, rows 18-21 is an open vertical corridor, so the fruit is
+    // actually reachable. (The old spot, col 13 / row 19, was solid wall.)
+    fruit.x=12.5*TILE; fruit.y=20.5*TILE;
+  }
+}
+
+// Safety net: verify against the real maze before declaring the level clear.
+function mazeIsEmpty(){
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const ch=maze[r][c];
+    if(ch==='.'||ch==='o')return false;
+  }
+  return true;
+}
+
+function updatePac(dt,now){
+  if((pac.dir.x||pac.dir.y)&&pac.want.x===-pac.dir.x&&pac.want.y===-pac.dir.y){
+    pac.dir={x:pac.want.x,y:pac.want.y};
+  }
+  const spd=pac.speed*(1+0.04*(level-1))*dt;
+  const c=Math.floor(pac.x/TILE), r=Math.floor(pac.y/TILE);
+  const cx=(c+.5)*TILE, cy=(r+.5)*TILE;
+  if(Math.abs(pac.x-cx)<=spd&&Math.abs(pac.y-cy)<=spd){
+    pac.x=cx; pac.y=cy;
+    if(!isWall(c+pac.want.x,r+pac.want.y))pac.dir={x:pac.want.x,y:pac.want.y};
+    else if(isWall(c+pac.dir.x,r+pac.dir.y))pac.dir={x:0,y:0};
+  }
+  const nx=pac.x+pac.dir.x*spd, ny=pac.y+pac.dir.y*spd;
+  if(!isWall(Math.floor(nx/TILE),Math.floor(ny/TILE))){pac.x=nx;pac.y=ny;}
+  else{pac.x=cx;pac.y=cy;}
+  wrapX(pac);
+
+  // motion trail
+  if((pac.dir.x||pac.dir.y)&&Math.random()<0.35){
+    particles.push({x:pac.x-pac.dir.x*6+(Math.random()-0.5)*4,
+                    y:pac.y-pac.dir.y*6+(Math.random()-0.5)*4,
+                    vx:-pac.dir.x*0.4,vy:-pac.dir.y*0.4,
+                    life:280,maxLife:280,color:'#ffd700',size:1.5});
+  }
+
+  const tc=Math.floor(pac.x/TILE), tr=Math.floor(pac.y/TILE);
+  if(tc>=0&&tc<COLS&&tr>=0&&tr<ROWS){
+    const ch=maze[tr][tc];
+    if(ch==='.'){
+      maze[tr][tc]=' '; score+=10; dotsLeft--; dotsEaten++;
+      spawnBurst(pac.x,pac.y,'#ffb897',3,0.8,300);
+      sfxWaka(performance.now()); maybeSpawnFruit();
+    }else if(ch==='o'){
+      maze[tr][tc]=' '; score+=50; dotsLeft--; dotsEaten++;
+      spawnBurst(pac.x,pac.y,'#00e5ff',24,2.2,600);
+      startFright(); maybeSpawnFruit();
+    }
+  }
+  if(dotsLeft<=0&&mazeIsEmpty())state='levelclear';
+
+  // fruit pickup
+  if(fruit.active&&Math.hypot(fruit.x-pac.x,fruit.y-pac.y)<TILE*0.8){
+    fruit.active=false;
+    const pts=100*level;
+    score+=pts;
+    popups.push({x:fruit.x,y:fruit.y,text:'+'+pts,t:1000,color:'#ff8ce8'});
+    spawnBurst(fruit.x,fruit.y,'#ff2a6d',20,2,700);
+    sfxFruit();
+  }
+}
+
+function ghostTarget(g){
+  if(g.state==='eaten')return{c:13.5,r:12};
+  if(mode==='scatter')return g.scatter;
+  const pc=Math.floor(pac.x/TILE), pr=Math.floor(pac.y/TILE);
+  const dx=pac.dir.x, dy=pac.dir.y;
+  switch(g.name){
+    case 'blinky':return{c:pc,r:pr};
+    case 'pinky': return{c:pc+dx*4,r:pr+dy*4};
+    case 'inky':  return{c:pc+dx*2,r:pr+dy*2};
+    case 'clyde':{
+      const d=Math.hypot(pc-g.x/TILE,pr-g.y/TILE);
+      return d>8?{c:pc,r:pr}:g.scatter;
+    }
+  }
+}
+
+function chooseDir(g,c,r){
+  const dirs=[{x:0,y:-1},{x:-1,y:0},{x:0,y:1},{x:1,y:0}];
+  const opts=dirs.filter(d=>
+    !(d.x===-g.dir.x&&d.y===-g.dir.y)&&!isWall(c+d.x,r+d.y,g.state==='eaten'));
+  const pool=opts.length?opts:[{x:-g.dir.x,y:-g.dir.y}];
+  if(g.state==='frightened')return pool[Math.floor(Math.random()*pool.length)];
+  const t=ghostTarget(g);
+  let best=pool[0], bd=Infinity;
+  for(const d of pool){
+    const dist=((c+d.x)-t.c)*((c+d.x)-t.c)+((r+d.y)-t.r)*((r+d.y)-t.r);
+    if(dist<bd){bd=dist;best=d;}
+  }
+  return best;
+}
+
+function updateGhost(g,dt){
+  let spd=(g.state==='eaten'?3.6:(g.state==='frightened'?1.15:1.85+0.05*(level-1)))*dt;
+
+  if(g.state==='house'){
+    g.bob+=0.08*dt;
+    g.y=g.homeY+Math.sin(g.bob)*3;
+    g.exit-=dt*16.667;
+    if(g.exit<=0)g.state='leaving';
+    return;
+  }
+  if(g.state==='leaving'){
+    if(Math.abs(g.x-DOOR_X)>spd){
+      g.x+=Math.sign(DOOR_X-g.x)*spd;
+      g.dir={x:Math.sign(DOOR_X-g.x),y:0};
+    }else{
+      g.x=DOOR_X; g.y-=spd; g.dir={x:0,y:-1};
+      if(g.y<=EXIT_Y){g.y=EXIT_Y;g.state=(fright>0)?'frightened':'active';}
+    }
+    return;
+  }
+  if(g.state==='entering'){
+    g.y+=spd*1.4;
+    if(g.y>=g.homeY){g.y=g.homeY;g.state='house';g.exit=1200;}
+    return;
+  }
+
+  const c=Math.floor(g.x/TILE), r=Math.floor(g.y/TILE);
+
+  // arcade-authentic: ghosts move slower inside the side tunnels
+  if(r===TUNNEL_ROW&&(c<6||c>21))spd*=0.6;
+
+  const cx=(c+.5)*TILE, cy=(r+.5)*TILE;
+  if(Math.abs(g.x-cx)<=spd&&Math.abs(g.y-cy)<=spd){
+    g.x=cx; g.y=cy;
+    if(g.state==='eaten'&&r===DOOR_ROW&&(c===13||c===14)){g.state='entering';return;}
+    g.dir=chooseDir(g,c,r);
+  }
+  const nx=g.x+g.dir.x*spd, ny=g.y+g.dir.y*spd;
+  if(!isWall(Math.floor(nx/TILE),Math.floor(ny/TILE),g.state==='eaten')){g.x=nx;g.y=ny;}
+  else{g.x=cx;g.y=cy;}
+  wrapX(g);
+}
+
+function checkCollisions(){
+  for(const g of ghosts){
+    if(g.state==='eaten'||g.state==='entering')continue;
+    const dx=seamDX(g.x,pac.x), dy=g.y-pac.y;
+    if(Math.hypot(dx,dy)<TILE*0.7){
+      if(g.state==='frightened'){
+        popups.push({x:g.x,y:g.y,text:''+comboScore,t:1000,color:'#0ff'});
+        score+=comboScore; comboScore*=2;
+        g.state='eaten';
+        spawnBurst(g.x,g.y,g.color,26,2.5,700);
+        addShake(5,250);
+        sfxEatGhost();
+      }else{
+        lives--;
+        state='dying'; stateTimer=1600;
+        spawnBurst(pac.x,pac.y,'#ffd700',40,3,900);
+        addShake(8,400);
+        sfxDeath();
+        return;
+      }
+    }
+  }
+}
+
+/* ================= SIMULATION STEP ================= */
+
+// One simulation step of `dtms` game-time. Extracted from the loop so the
+// speed slider can run it multiple times per frame with identical physics.
+function simulate(dtms){
+  const dt=dtms/16.667;
+
+  if(fruit.active){fruit.timer-=dtms; if(fruit.timer<=0)fruit.active=false;}
+
+  if(state==='playing'){
+    updateMode(dtms);
+    updatePac(dt,performance.now());
+    ghosts.forEach(g=>updateGhost(g,dt));
+    checkCollisions();
+  }else if(state==='dying'){
+    stateTimer-=dtms;
+    if(stateTimer<=0){
+      if(lives<=0){
+        state='gameover';
+        setMsg('Game over — press SPACE to play again');
+      }else{
+        resetActors();
+        state='ready'; stateTimer=1800;
+      }
+    }
+  }else if(state==='ready'){
+    stateTimer-=dtms;
+    if(stateTimer<=0)state='playing';
+  }
+}
+
+/* ================= DRAW ================= */
+
+function drawDots(now){
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const ch=maze[r][c];
+    if(ch==='.'){
+      ctx.save();
+      ctx.shadowColor='#ffb897'; ctx.shadowBlur=6;
+      ctx.fillStyle='#ffd9c4';
+      ctx.beginPath();
+      ctx.arc((c+.5)*TILE,(r+.5)*TILE,2.4,0,7);
+      ctx.fill();
+      ctx.restore();
+    }else if(ch==='o'){
+      const pulse=0.75+0.25*Math.sin(now/180);
+      ctx.save();
+      ctx.shadowColor='#ffb897'; ctx.shadowBlur=14*pulse;
+      ctx.fillStyle='#ffe4d1';
+      ctx.beginPath();
+      ctx.arc((c+.5)*TILE,(r+.5)*TILE,5.5*pulse+1,0,7);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+  // ghost house door
+  ctx.save();
+  ctx.shadowColor='#ff00c8'; ctx.shadowBlur=8;
+  ctx.fillStyle='#ff8ce8';
+  ctx.fillRect(13*TILE,DOOR_ROW*TILE+8,2*TILE,4);
+  ctx.restore();
+}
+
+function drawFruit(now){
+  if(!fruit.active)return;
+  if(fruit.timer<3000&&Math.floor(now/160)%2)return; // blink before expiry
+  const x=fruit.x, y=fruit.y+Math.sin(now/300)*2;
+  ctx.save();
+  ctx.shadowColor='#ff2a6d'; ctx.shadowBlur=12;
+  // cherries
+  ctx.fillStyle='#ff2a6d';
+  ctx.beginPath(); ctx.arc(x-4,y+3,4.5,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+4,y+3,4.5,0,7); ctx.fill();
+  // highlights
+  ctx.fillStyle='rgba(255,255,255,0.7)';
+  ctx.beginPath(); ctx.arc(x-5.5,y+1.5,1.4,0,7); ctx.fill();
+  ctx.beginPath(); ctx.arc(x+2.5,y+1.5,1.4,0,7); ctx.fill();
+  // stem
+  ctx.strokeStyle='#3ddc84'; ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.moveTo(x-4,y-1); ctx.quadraticCurveTo(x,y-9,x+4,y-1);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPac(now,px){
+  let a=0;
+  if(pac.dir.x===1)a=0;
+  else if(pac.dir.x===-1)a=Math.PI;
+  else if(pac.dir.y===-1)a=-Math.PI/2;
+  else if(pac.dir.y===1)a=Math.PI/2;
+
+  let m, rad=9;
+  if(state==='dying'){
+    const p=Math.min(1,1-stateTimer/1600);
+    m=p*Math.PI;
+    rad=9*(1-p);
+    if(rad<=0.3)return;
+  }else{
+    m=0.28*Math.PI*Math.abs(Math.sin(now/90));
+  }
+  ctx.save();
+  ctx.shadowColor='#ffd700'; ctx.shadowBlur=16;
+  const g=ctx.createRadialGradient(px-3,pac.y-3,1,px,pac.y,rad);
+  g.addColorStop(0,'#fffbc2');
+  g.addColorStop(0.5,'#ffe600');
+  g.addColorStop(1,'#ffb300');
+  ctx.fillStyle=g;
+  ctx.beginPath();
+  ctx.moveTo(px,pac.y);
+  ctx.arc(px,pac.y,rad,a+m,a-m+Math.PI*2);
+  ctx.closePath();
+  ctx.fill();
+  // eye
+  if(state!=='dying'){
+    const ex=px+Math.cos(a-Math.PI/2)*4.5, ey=pac.y+Math.sin(a-Math.PI/2)*4.5;
+    ctx.shadowBlur=0;
+    ctx.fillStyle='#000';
+    ctx.beginPath(); ctx.arc(ex,ey,1.6,0,7); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawGhost(g,now,gx){
+  const x=gx, y=g.y, r=9;
+  ctx.save();
+
+  if(g.state!=='eaten'){
+    let body;
+    if(g.state==='frightened'){
+      const flash=(fright<2200&&Math.floor(now/180)%2);
+      body=flash?'#f0f0ff':'#2233ff';
+      ctx.shadowColor=flash?'#ffffff':'#4d6bff'; ctx.shadowBlur=12;
+    }else{
+      body=g.color;
+      ctx.shadowColor=g.glow; ctx.shadowBlur=12;
+    }
+    const grad=ctx.createLinearGradient(x,y-r,x,y+r);
+    grad.addColorStop(0,'rgba(255,255,255,0.2)');
+    grad.addColorStop(0.25,body);
+    grad.addColorStop(1,body);
+    ctx.fillStyle=grad;
+    ctx.beginPath();
+    ctx.arc(x,y-1,r,Math.PI,0);
+    ctx.lineTo(x+r,y+4);
+    // animated wavy skirt
+    const n=6;
+    for(let i=0;i<=n;i++){
+      const px=x+r-(2*r)*i/n;
+      const py=y+4+((i%2)?4:0)+Math.sin(now/110+i*1.4+g.phase)*1.6;
+      ctx.lineTo(px,py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur=0;
+
+    if(g.state==='frightened'){
+      const sc=(body==='#f0f0ff');
+      ctx.fillStyle=sc?'#ff2a2a':'#9fdcff';
+      ctx.fillRect(x-5,y-4,3,3);
+      ctx.fillRect(x+2,y-4,3,3);
+      // wavy mouth
+      ctx.strokeStyle=ctx.fillStyle; ctx.lineWidth=1.4;
+      ctx.beginPath();
+      for(let i=0;i<=6;i++){
+        const px=x-5+i*(10/6);
+        const py=y+3+((i%2)?1.5:-1.5);
+        i?ctx.lineTo(px,py):ctx.moveTo(px,py);
+      }
+      ctx.stroke();
+    }else{
+      // eyes
+      ctx.shadowColor='#fff'; ctx.shadowBlur=4;
+      ctx.fillStyle='#fff';
+      ctx.beginPath();
+      ctx.ellipse(x-3.5,y-2,3,3.8,0,0,7);
+      ctx.ellipse(x+3.5,y-2,3,3.8,0,0,7);
+      ctx.fill();
+      ctx.shadowBlur=0;
+      ctx.fillStyle='#1030ff';
+      const px=g.dir.x*1.6, py=g.dir.y*1.6;
+      ctx.beginPath();
+      ctx.arc(x-3.5+px,y-2+py,1.7,0,7);
+      ctx.arc(x+3.5+px,y-2+py,1.7,0,7);
+      ctx.fill();
+    }
+  }else{
+    // eaten: glowing eyes only
+    ctx.shadowColor='#fff'; ctx.shadowBlur=6;
+    ctx.fillStyle='#fff';
+    ctx.beginPath();
+    ctx.ellipse(x-3.5,y-2,2.6,3.4,0,0,7);
+    ctx.ellipse(x+3.5,y-2,2.6,3.4,0,0,7);
+    ctx.fill();
+    ctx.shadowBlur=0;
+    ctx.fillStyle='#1030ff';
+    ctx.beginPath();
+    ctx.arc(x-3.5+g.dir.x,y-2+g.dir.y,1.5,0,7);
+    ctx.arc(x+3.5+g.dir.x,y-2+g.dir.y,1.5,0,7);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// draw an actor, duplicated across the tunnel seam so wrapping looks smooth
+function drawWrapped(drawFn,x){
+  drawFn(x);
+  if(x < TILE)          drawFn(x + cv.width);
+  if(x > cv.width - TILE) drawFn(x - cv.width);
+}
+
+function drawParticles(){
+  ctx.save();
+  for(const p of particles){
+    const a=Math.max(0,p.life/p.maxLife);
+    ctx.globalAlpha=a;
+    ctx.shadowColor=p.color; ctx.shadowBlur=6;
+    ctx.fillStyle=p.color;
+    ctx.beginPath();
+    ctx.arc(p.x,p.y,p.size*a+0.3,0,7);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawPopups(){
+  ctx.save();
+  ctx.font='bold 13px "Courier New",monospace';
+  ctx.textAlign='center';
+  popups.forEach(p=>{
+    ctx.globalAlpha=Math.min(1,p.t/300);
+    ctx.shadowColor=p.color; ctx.shadowBlur=8;
+    ctx.fillStyle=p.color;
+    ctx.fillText(p.text,p.x,p.y-(1000-p.t)/45);
+  });
+  ctx.restore();
+}
+
+function centerText(txt,x,y,size,color,glow){
+  ctx.save();
+  ctx.fillStyle=color;
+  ctx.shadowColor=glow||color; ctx.shadowBlur=14;
+  ctx.font='bold '+size+'px "Courier New",monospace';
+  ctx.textAlign='center';
+  ctx.fillText(txt,x,y);
+  ctx.restore();
+}
+
+function draw(now){
+  ctx.fillStyle='#000';
+  ctx.fillRect(0,0,cv.width,cv.height);
+
+  ctx.save();
+  if(shakeT>0){
+    ctx.translate((Math.random()-0.5)*shakeMag,(Math.random()-0.5)*shakeMag);
+  }
+
+  ctx.drawImage(mazeLayer,0,0);
+  drawDots(now);
+  drawFruit(now);
+  drawParticles();
+  ghosts.forEach(g=>drawWrapped(x=>drawGhost(g,now,x),g.x));
+  drawWrapped(x=>drawPac(now,x),pac.x);
+
+  ctx.restore();
+  ctx.drawImage(vignette,0,0);
+
+  const cxm=cv.width/2;
+  if(state==='title'){
+    ctx.fillStyle='rgba(0,0,15,0.7)';
+    ctx.fillRect(0,0,cv.width,cv.height);
+    centerText("Joe's PacMan",cxm,235,38,'#ffd700');
+    centerText('AI Edition',cxm,265,14,'#00e5ff');
+    centerText('Press SPACE to start',cxm,310,18,'#fff');
+    centerText('Eat all dots — avoid the ghosts!',cxm,338,13,'#9fdcff');
+  }else if(state==='ready'){
+    const pulse=0.7+0.3*Math.sin(now/150);
+    ctx.save();
+    ctx.globalAlpha=pulse;
+    centerText('READY!',cxm,20*TILE,22,'#ffd700');
+    ctx.restore();
+  }else if(state==='levelclear'){
+    ctx.fillStyle='rgba(0,0,15,0.55)';
+    ctx.fillRect(0,0,cv.width,cv.height);
+    centerText('LEVEL CLEAR!',cxm,255,32,'#00e5ff');
+    centerText('Press SPACE to continue',cxm,295,16,'#fff');
+  }else if(state==='gameover'){
+    ctx.fillStyle='rgba(0,0,15,0.7)';
+    ctx.fillRect(0,0,cv.width,cv.height);
+    centerText('GAME OVER',cxm,255,36,'#ff2a2a','#ff0000');
+    centerText('SCORE '+score,cxm,295,18,'#fff');
+    centerText('Press SPACE to play again',cxm,325,15,'#ffd700');
+  }
+}
+
+/* ================= LOOP ================= */
+
+let last=performance.now();
+function loop(now){
+  const dtms=Math.min(now-last,50); last=now;
+
+  // Advance the simulation by (real elapsed time x speed multiplier),
+  // split into sub-steps no larger than one normal frame. Each sub-step is
+  // an identical simulation step, so mechanics never change — only how
+  // many of them run per frame.
+  let simMs=dtms*speedFactor;
+  while(simMs>0.0001){
+    const step=Math.min(simMs,dtms);
+    simulate(step);
+    simMs-=step;
+  }
+
+  // Visual-only effects run on real time so they stay smooth at any speed
+  updateParticles(dtms/16.667);
+  popups=popups.filter(p=>(p.t-=dtms)>0);
+  if(shakeT>0){shakeT-=dtms; if(shakeT<=0)shakeMag=0;}
+
+  scoreEl.textContent='SCORE '+score;
+  levelEl.textContent='LEVEL '+level;
+  livesEl.textContent='LIVES '+'●'.repeat(Math.max(0,lives));
+
+  draw(now);
+  requestAnimationFrame(loop);
+}
+
+/* ================= INPUT ================= */
+
+const KEYMAP={
+  ArrowUp:[0,-1],  w:[0,-1],  W:[0,-1],
+  ArrowDown:[0,1], s:[0,1],   S:[0,1],
+  ArrowLeft:[-1,0],a:[-1,0],  A:[-1,0],
+  ArrowRight:[1,0],d:[1,0],   D:[1,0]
+};
+document.addEventListener('keydown',function(e){
+  audio(); // unlock audio on first input
+
+  // Let the slider keep its native arrow-key behaviour when focused;
+  // click the game area to hand keyboard control back to Pac-Man.
+  const onSlider=(e.target&&e.target.tagName==='INPUT');
+
+  const k=e.key;
+  if(!onSlider&&KEYMAP[k]){
+    pac.want={x:KEYMAP[k][0],y:KEYMAP[k][1]};
+    e.preventDefault();
+  }
+  if(!onSlider&&(k==='m'||k==='M')){
+    muted=!muted;
+    setMsg(muted?'Sound muted':'Sound on');
+  }
+  if(!onSlider&&(k===' '||k==='Enter')){
+    e.preventDefault();
+    if(state==='title'||state==='gameover')startGame();
+    else if(state==='levelclear')nextLevel();
+  }
+});
+
+/* ================= SPEED SLIDER ================= */
+
+speedEl.addEventListener('input',function(){
+  speedFactor=speedEl.value/100;
+  speedVal.textContent=speedEl.value+'%';
+});
+
+/* ================= GO ================= */
+
+loadMaze();
+resetActors();
+buildVignette();
+requestAnimationFrame(loop);
+
+})();
+</script>
+</html>
