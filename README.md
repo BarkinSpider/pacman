@@ -2,6 +2,8 @@
 
 Pac-Man maze chase with AI ghosts.
 
+**[▶ Play online](https://barkinspider.github.io/pacman/pacMan.html)**
+
 Part of the [Chateau Lake game collection](http://oracle.inetd.com/GAMES/) — coded by Qwen4 on a home PC using Basalt and Strata.
 
 ## Run
