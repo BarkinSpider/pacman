@@ -9,9 +9,11 @@ window.$RefreshSig$ = () => (type) => type;</script>
   <script type="module" src="/@vite/client"></script>
 
 <meta charset="utf-8">
-<title>Joe's PacMan — AI Edition</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Joe's PacMan — AI Edition v1.1.0</title>
 <style>
-  html,body{margin:0;padding:0;background:#05050f;font-family:'Courier New',monospace;}
+  html,body{margin:0;padding:0;background:#05050f;font-family:'Courier New',monospace;
+        -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
   body{display:flex;flex-direction:column;align-items:center;padding:12px;min-height:100vh;
        background:radial-gradient(ellipse at 50% 0%,#0a0a2a 0%,#05050f 60%);}
   h1{margin:4px 0;font-size:30px;letter-spacing:8px;font-weight:bold;
@@ -26,7 +28,8 @@ window.$RefreshSig$ = () => (type) => type;</script>
   #wrap{position:relative;border-radius:10px;padding:3px;
         background:linear-gradient(135deg,#2121de,#00e5ff,#ff00c8,#2121de);
         box-shadow:0 0 25px rgba(0,150,255,.35),0 0 60px rgba(255,0,200,.15);}
-  canvas{display:block;border-radius:8px;background:#000;}
+  canvas{display:block;border-radius:8px;background:#000;touch-action:none;}
+  #wrap{touch-action:none;}
   #msg{margin-top:10px;color:#9fdcff;font-size:13px;height:18px;text-shadow:0 0 6px #08f;}
 
   /* ---- speed slider ---- */
@@ -53,14 +56,14 @@ window.$RefreshSig$ = () => (type) => type;</script>
 </head>
 <body>
 <BR>
-<h1>Joe's PacMan</h1>
+<h1>Joe's PacMan <span style="font-size:14px;letter-spacing:2px;">v1.1.0</span></h1>
 <div id="hud">
   <span class="score" id="score">SCORE 0</span>
   <span class="level" id="level">LEVEL 1</span>
   <span class="lives" id="lives">LIVES ●●●</span>
 </div>
 <div id="wrap"><canvas id="game" width="560" height="580"></canvas></div>
-<div id="msg">Press SPACE to start &nbsp;•&nbsp; Arrows/WASD move &nbsp;•&nbsp; M mute &nbsp;•&nbsp; Middle tunnel wraps!</div>
+<div id="msg">Swipe to move &nbsp;•&nbsp; Tap to start &nbsp;•&nbsp; Arrows/WASD move &nbsp;•&nbsp; M mute &nbsp;•&nbsp; Middle tunnel wraps!</div>
 
 <div id="speedctl">
   <span class="lbl">SPEED</span>
@@ -279,7 +282,7 @@ function startGame(){
   score=0; lives=3; level=1;
   loadMaze(); resetActors();
   state='ready'; stateTimer=1800;
-  setMsg("Joe's PacMan — Arrows/WASD to move • M mute • Tunnel wraps!");
+  setMsg("Joe's PacMan — Swipe/Arrows/WASD to move • Tap/SPACE start • M mute • Tunnel wraps!");
 }
 function nextLevel(){
   level++;
@@ -549,7 +552,7 @@ function simulate(dtms){
     if(stateTimer<=0){
       if(lives<=0){
         state='gameover';
-        setMsg('Game over — press SPACE to play again');
+        setMsg('Game over — tap or press SPACE to play again');
       }else{
         resetActors();
         state='ready'; stateTimer=1800;
@@ -803,7 +806,7 @@ function draw(now){
     ctx.fillRect(0,0,cv.width,cv.height);
     centerText("Joe's PacMan",cxm,235,38,'#ffd700');
     centerText('AI Edition',cxm,265,14,'#00e5ff');
-    centerText('Press SPACE to start',cxm,310,18,'#fff');
+    centerText('Tap or press SPACE to start',cxm,310,18,'#fff');
     centerText('Eat all dots — avoid the ghosts!',cxm,338,13,'#9fdcff');
   }else if(state==='ready'){
     const pulse=0.7+0.3*Math.sin(now/150);
@@ -815,13 +818,13 @@ function draw(now){
     ctx.fillStyle='rgba(0,0,15,0.55)';
     ctx.fillRect(0,0,cv.width,cv.height);
     centerText('LEVEL CLEAR!',cxm,255,32,'#00e5ff');
-    centerText('Press SPACE to continue',cxm,295,16,'#fff');
+    centerText('Tap or press SPACE to continue',cxm,295,16,'#fff');
   }else if(state==='gameover'){
     ctx.fillStyle='rgba(0,0,15,0.7)';
     ctx.fillRect(0,0,cv.width,cv.height);
     centerText('GAME OVER',cxm,255,36,'#ff2a2a','#ff0000');
     centerText('SCORE '+score,cxm,295,18,'#fff');
-    centerText('Press SPACE to play again',cxm,325,15,'#ffd700');
+    centerText('Tap or press SPACE to play again',cxm,325,15,'#ffd700');
   }
 }
 
@@ -885,6 +888,50 @@ document.addEventListener('keydown',function(e){
     else if(state==='levelclear')nextLevel();
   }
 });
+
+/* ================= TOUCH INPUT ================= */
+/* Swipe (dominant axis, >=30px) sets direction; tap = Space equivalent.
+   Document-level so touch works anywhere on screen. The speed slider keeps
+   its native touch behaviour (we skip preventDefault for it). */
+const SWIPE_MIN=30;
+let touchStart=null;
+
+function isSliderTouch(e){
+  let n=e.target;
+  while(n){ if(n.tagName==='INPUT')return true; n=n.parentNode; }
+  return false;
+}
+function touchAction(){
+  // Space equivalent: start / continue
+  audio(); // unlock audio on first touch
+  if(state==='title'||state==='gameover')startGame();
+  else if(state==='levelclear')nextLevel();
+}
+function touchSwipe(dx,dy){
+  audio();
+  if(Math.abs(dx)>=Math.abs(dy)) pac.want={x:dx>0?1:-1,y:0};
+  else                           pac.want={x:0,y:dy>0?1:-1};
+}
+document.addEventListener('touchstart',function(e){
+  if(isSliderTouch(e))return;
+  e.preventDefault();
+  const t=e.changedTouches[0];
+  touchStart={x:t.clientX,y:t.clientY};
+},{passive:false});
+document.addEventListener('touchmove',function(e){
+  if(isSliderTouch(e))return;
+  e.preventDefault();
+},{passive:false});
+document.addEventListener('touchend',function(e){
+  if(isSliderTouch(e))return;
+  e.preventDefault();
+  if(!touchStart)return;
+  const t=e.changedTouches[0];
+  const dx=t.clientX-touchStart.x, dy=t.clientY-touchStart.y;
+  touchStart=null;
+  if(Math.abs(dx)>=SWIPE_MIN||Math.abs(dy)>=SWIPE_MIN) touchSwipe(dx,dy);
+  else touchAction();
+},{passive:false});
 
 /* ================= SPEED SLIDER ================= */
 
